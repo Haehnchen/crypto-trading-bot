@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import path from 'path';
 import { ConfigService } from './system/config_service';
 import { Services } from './services';
+import { safeEqual } from '../utils/safe_equal';
 import { TemplateHelpers } from '../controller';
 
 export class Http {
@@ -129,7 +130,7 @@ export class Http {
       app.use((request: any, response: any, next: any) => {
         const user = auth(request);
 
-        if (!user || !(user.name === username && user.pass === password)) {
+        if (!user || !(safeEqual(user.name, username) && safeEqual(user.pass, password))) {
           response.set('WWW-Authenticate', 'Basic realm="Please Login"');
           return response.status(401).send();
         }
