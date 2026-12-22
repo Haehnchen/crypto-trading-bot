@@ -1,7 +1,7 @@
 import compression from 'compression';
 import express from 'express';
 import layouts from 'express-ejs-layouts';
-import auth from 'basic-auth';
+import { parse as parseBasicAuth } from 'basic-auth';
 import cookieParser from 'cookie-parser';
 import crypto from 'crypto';
 import path from 'path';
@@ -127,7 +127,7 @@ export class Http {
 
     if (username && password) {
       app.use((request: any, response: any, next: any) => {
-        const user = auth(request);
+        const user = parseBasicAuth(request.headers.authorization || '');
 
         if (!user || !(user.name === username && user.pass === password)) {
           response.set('WWW-Authenticate', 'Basic realm="Please Login"');
