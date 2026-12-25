@@ -73,6 +73,7 @@ Common strategy with indicators are inside, which most of the time are not profi
 
 - [dip_catcher](src/strategy/strategies/dip_catcher/README.md)
 - [dca_dipper](src/strategy/strategies/dca_dipper/README.md) - **Long term invest** Dollar-Cost Averaging (DCA) Dip Investor Strategy
+- [mood_dip](src/strategy/strategies/mood_dip/README.md) - Bollinger dip buy that checks the crowd mood first (needs an AssetFeed API key)
 
 Find some example strategies inside [src/strategy/strategies](src/strategy/strategies)
 

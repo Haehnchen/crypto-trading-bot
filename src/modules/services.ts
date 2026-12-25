@@ -66,6 +66,7 @@ import { Macd } from '../strategy/strategies/macd';
 import { AwesomeOscillatorCrossZero } from '../strategy/strategies/awesome_oscillator_cross_zero';
 import { ParabolicSar } from '../strategy/strategies/parabolicsar';
 import { DipCatcher } from '../strategy/strategies/dip_catcher/dip_catcher';
+import { MoodDip } from '../strategy/strategies/mood_dip/mood_dip';
 import { CciMacd } from '../strategy/strategies/cci_macd';
 import { ObvPumpDump } from '../strategy/strategies/obv_pump_dump';
 import { PivotReversalStrategy } from '../strategy/strategies/pivot_reversal_strategy';
@@ -585,6 +586,7 @@ const services: Services = {
       AwesomeOscillatorCrossZero,
       ParabolicSar,
       DipCatcher,
+      MoodDip,
       CciMacd,
       ObvPumpDump,
       PivotReversalStrategy,
