@@ -83,5 +83,23 @@ describe('#Trader', () => {
       const shortSignals = results.filter(r => r.signal === 'short');
       assert.equal(shortSignals.length, 0, 'Trader should not generate short signals');
     });
+
+    const countLongs = async (closes: number[]) => {
+      const candles = closes.map((close, i) => new Candlestick(1700000000 + i * 60, close, close, close, close, 1000));
+      return (await executor.execute(new Trader(), candles)).filter(r => r.signal === 'long').length;
+    };
+
+    it('stays out while the price does not move', async () => {
+      for (const price of [20.228, 7359.24, 4.8492, 1, 0.00001]) {
+        assert.equal(await countLongs(new Array(100).fill(price)), 0, `price ${price}`);
+      }
+    });
+
+    it('gives the same signals at any price level', async () => {
+      const wave = Array.from({ length: 200 }, (_, i) => 1 + 0.004 * Math.sin(i / 3) + 0.004 * Math.sin(i / 17));
+      const longs = await countLongs(wave);
+      assert.ok(longs > 0);
+      assert.equal(await countLongs(wave.map(close => close * 0.00001)), longs);
+    });
   });
 });

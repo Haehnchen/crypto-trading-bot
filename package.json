@@ -28,7 +28,7 @@
     "nodemailer": "^11.0.2",
     "queue-promise": "^2.2.1",
     "sendmail": "^1.6.1",
-    "talib": "2.0.6",
+    "ta-lib": "^0.8.4",
     "technicalindicators": "^3.1.0",
     "telegraf": "^4.16.3",
     "tsconfig-paths": "^4.2.0",

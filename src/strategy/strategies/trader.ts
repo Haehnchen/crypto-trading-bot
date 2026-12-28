@@ -52,7 +52,8 @@ export class Trader extends StrategyBase<TraderIndicators, TraderOptions> {
       bb_width: Math.round(bb.width * 10000) / 10000,
     });
 
-    if (price > bb.upper && bb.width < this.options.bb_width_threshold!) {
+    // The width is 0 when the price has not moved: there is no breakout
+    if (price > bb.upper && bb.width > 0 && bb.width < this.options.bb_width_threshold!) {
       signal.goLong();
     }
   }

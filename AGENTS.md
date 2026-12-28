@@ -49,7 +49,7 @@ Central service registry using dependency injection patterns:
 - Built-in strategies: src/strategy/strategies/ and custom strategies in `var/strategies/` directory
 - Profile Management: Each profile can have multiple bots with different strategies abd exchange credentials using CCXT
 - OHLCV candles: fetched via Websocket, live or via backfill
-- Indicator included via `talib` in `src/utils/indicators.ts
+- Indicator included via `ta-lib` in `src/utils/indicators.ts
 
 #### Web UI (Express.js + EJS) / Code Structure Conventions
 - **Controllers** (src/controller/): Handle HTTP requests

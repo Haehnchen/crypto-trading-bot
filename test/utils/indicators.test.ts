@@ -1,7 +1,7 @@
 import assert from 'assert';
 import fs from 'fs';
 import * as path from 'path';
-import { indicators, Candlestick, Indicator } from '../../src/utils/indicators';
+import { indicators, sourceCandle, Candlestick, Indicator } from '../../src/utils/indicators';
 
 /**
  * Test fixture: BTC/USD 5m candles
@@ -294,6 +294,112 @@ describe('#indicators', () => {
       assert.equal('lower' in firstResult, true);
       assert.equal('width' in firstResult, true);
     });
+  });
+
+  describe('values', () => {
+    // Number of values and the last one, recorded from the fixture with talib 2.0.6
+    const expected: [string, Record<string, unknown>, number, number | Record<string, number>][] = [
+      ['wma', {}, 482, 7554.61111111],
+      ['wma', { length: 7 }, 484, 7552.94642857],
+      ['dema', {}, 474, 7548.87923206],
+      ['dema', { length: 7 }, 478, 7548.93780261],
+      ['tema', {}, 466, 7547.5732006],
+      ['tema', { length: 7 }, 472, 7550.23349476],
+      ['trima', {}, 482, 7554.42],
+      ['trima', { length: 7 }, 484, 7552.09375],
+      ['kama', {}, 481, 7566.12986495],
+      ['kama', { length: 7 }, 483, 7563.66806301],
+      ['roc', {}, 476, -0.631578947368],
+      ['roc', { length: 7 }, 483, -0.435069215557],
+      ['sma', {}, 477, 7574.03571429],
+      ['sma', { length: 7 }, 484, 7551.07142857],
+      ['ema', {}, 477, 7568.22866695],
+      ['ema', { length: 7 }, 484, 7558.18768922],
+      ['rsi', {}, 476, 37.9419864245],
+      ['rsi', { length: 7 }, 483, 35.2847500616],
+      ['atr', {}, 476, 12.2912736878],
+      ['atr', { length: 7 }, 483, 12.4759664998],
+      ['mfi', {}, 476, 25.5740612929],
+      ['mfi', { length: 7 }, 483, 16.382834824],
+      ['cci', {}, 471, -90.3980903981],
+      ['cci', { length: 7 }, 484, 22.2865412446],
+      ['adx', {}, 463, 28.1331267614],
+      ['adx', { length: 7 }, 477, 47.8225714726],
+      ['obv', {}, 490, -1173824454],
+      ['bb', {}, 471, { upper: 7630.25350455, middle: 7582.1, lower: 7533.94649545, width: 0.0127018911767 }],
+      ['bb', { length: 7, stddev: 1.5 }, 484, { upper: 7560.99241745, middle: 7551.07142857, lower: 7541.15043969, width: 0.00262770362503 }],
+      ['bb_talib', {}, 471, { upper: 7630.25350455, middle: 7582.1, lower: 7533.94649545, width: 0.0127018911767 }],
+      ['bb_talib', { length: 7, stddev: 1.5 }, 484, { upper: 7560.99241745, middle: 7551.07142857, lower: 7541.15043969, width: 0.00262770362503 }],
+      ['stoch', {}, 473, { stoch_k: 32.285115304, stoch_d: 31.8658280922 }],
+      ['stoch', { length: 7, k: 4, d: 5 }, 477, { stoch_k: 40.7957094199, stoch_d: 27.7769792792 }],
+      ['macd', {}, 457, { macd: -11.807231031, signal: -7.73770182126, histogram: -4.06952920978 }],
+      ['macd', { fast_length: 5, slow_length: 13, signal_length: 4 }, 475, { macd: -11.6264485429, signal: -12.7733606771, histogram: 1.14691213419 }],
+      ['macd_ext', {}, 457, { macd: -11.807231031, histogram: -4.06952920978, signal: -7.73770182126 }],
+      ['macd_ext', { fast_period: 5, slow_period: 13, signal_period: 4, default_ma_type: 'SMA' }, 475, { macd: -18.8307692308, histogram: 5.8, signal: -24.6307692308 }],
+      ['macd_ext', { fast_ma_type: 'WMA', slow_ma_type: 'KAMA', signal_ma_type: 'TEMA' }, 440, { macd: -18.3693192487, histogram: 1.3313859309, signal: -19.7007051796 }]
+    ];
+
+    for (const [name, options, count, last] of expected) {
+      it(`${name} ${JSON.stringify(options)}`, async () => {
+        const source = (sourceCandle as readonly string[]).includes(name) ? candlesAsc : closePrices;
+        const { result } = await (indicators as any)[name](source, { key: 'result', indicator: name, options });
+        assert.equal(result.length, count);
+
+        const actual = result[count - 1];
+        const pairs = typeof last === 'number' ? [[actual, last]] : Object.keys(last).map(key => [actual[key], last[key]]);
+        for (const [value, reference] of pairs) {
+          assert.ok(Math.abs(value - reference) <= 1e-9 * Math.max(1, Math.abs(reference)), `got ${value}, expected ${reference}`);
+        }
+      });
+    }
+  });
+
+  describe('low-priced coins', () => {
+    // 20 closes alternating between 0.00001 and 0.0000101: mean 0.00001005, standard deviation 0.00000005
+    const closes = Array.from({ length: 20 }, (_, i) => (i % 2 ? 0.0000101 : 0.00001));
+
+    for (const name of ['bb', 'bb_talib'] as const) {
+      it(`${name} keeps the bands apart`, async () => {
+        const result = await indicators[name](closes, { key: 'bb', indicator: name, options: { length: 20, stddev: 2 } });
+        const [band] = result.bb;
+
+        const assertClose = (actual: number, expected: number) => assert.ok(Math.abs(actual / expected - 1) < 1e-6, `got ${actual}, expected ${expected}`);
+        assertClose(band.upper, 0.00001015);
+        assertClose(band.middle, 0.00001005);
+        assertClose(band.lower, 0.00000995);
+        assertClose(band.width, 0.0000002 / 0.00001005);
+      });
+    }
+
+    it('mfi ignores candles whose typical price did not move', async () => {
+      // high + low + close is 0.00003 on every candle but the second
+      const candle = (high: number, low: number, close: number, volume = 1000) => ({ time: 0, open: close, high, low, close, volume });
+      const flat = [candle(0.00001001, 0.00000998, 0.00001001), candle(0.00001002, 0.00000999, 0.00000999)];
+      const source = [flat[0], candle(0.00001002, 0.00001, 0.00001001, 3000), ...Array.from({ length: 13 }, (_, i) => flat[i % 2])];
+
+      const result = await indicators.mfi(source, { key: 'mfi', indicator: 'mfi', options: { length: 14 } });
+      // one candle up (0.00003003, three times the volume), one back down (0.00003)
+      const expected = (100 * 3 * 3.003) / (3 * 3.003 + 3);
+      assert.ok(Math.abs(result.mfi[0] - expected) < 1e-6, `got ${result.mfi[0]}, expected ${expected}`);
+    });
+  });
+
+  it('mfi has a value when the traded amount is small', async () => {
+    const source = candlesAsc.map(c => ({ ...c, volume: c.volume * 1e-15 }));
+    const small = await indicators.mfi(source, { key: 'mfi', indicator: 'mfi' });
+    const normal = await indicators.mfi(candlesAsc, { key: 'mfi', indicator: 'mfi' });
+    assert.ok(Math.abs(small.mfi[small.mfi.length - 1] - normal.mfi[normal.mfi.length - 1]) < 1e-6);
+  });
+
+  it('accepts a period given as text, and drops its decimals', async () => {
+    const asText = await indicators.sma(closePrices, { key: 'sma', indicator: 'sma', options: { length: '14.7' as any } });
+    const asNumber = await indicators.sma(closePrices, { key: 'sma', indicator: 'sma', options: { length: 14 } });
+    assert.deepEqual(asText, asNumber);
+  });
+
+  it('rsi is neutral when the price never moved', async () => {
+    const result = await indicators.rsi(new Array(30).fill(10.1), { key: 'rsi', indicator: 'rsi', options: { length: 14 } });
+    assert.deepEqual(new Set(result.rsi), new Set([50]));
   });
 
   // technicalindicators-based
