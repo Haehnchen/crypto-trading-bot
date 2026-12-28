@@ -21,7 +21,6 @@ const config = {
   // Native modules that can't be bundled
   external: [
     'better-sqlite3',
-    'talib',
     'protobufjs',
     'protobufjs/minimal',
     'protobufjs/minimal.js',

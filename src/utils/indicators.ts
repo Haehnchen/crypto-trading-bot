@@ -54,19 +54,8 @@ export type PriceIndicatorFn = (source: PriceSource, indicator: Indicator) => Pr
 export type CandleIndicatorFn = (source: CandleSource, indicator: Indicator) => Promise<IndicatorResult>;
 export type AnyIndicatorFn = (source: AnySource, indicator: Indicator) => Promise<IndicatorResult>;
 
-// Talib result types
-interface TalibResult {
-  nbElement: number;
-  begIndex: number;
-  result: Record<string, Float64Array>;
-}
-
-interface TalibModule {
-  execute: (params: Record<string, unknown>) => TalibResult;
-}
-
-// Lazy load modules (using dynamic import for heavy native modules)
-const getTalib = (): TalibModule => require('talib');
+// Lazy load modules
+const getTalib = () => require('ta-lib') as typeof import('ta-lib');
 const getTechnicalIndicators = () => require('technicalindicators') as typeof import('technicalindicators');
 
 interface PivotPointsWithWicksResult {
@@ -118,110 +107,42 @@ function getPivotPointsWithWicks(candles: CandleSource, left: number, right: num
 }
 
 /**
- * Execute talib synchronously (talib now supports sync calls)
+ * Strategy options are JSON from the user: a period can be text or have decimals
  */
-function talibExecute(request: Record<string, unknown>): TalibResult {
-  return getTalib().execute(request);
-}
+const toPeriod = (value: unknown): number => Math.trunc(Number(value));
 
 /**
- * Talib input field types
+ * Split candles into the arrays that TA-Lib takes
  */
-type TalibInputField = 'high' | 'low' | 'close' | 'open' | 'volume';
-
-/**
- * Configuration for a talib indicator
- */
-interface TalibIndicatorConfig {
-  name: string;
-  inputs?: TalibInputField[];
-  optInputs?: Record<string, { talibKey: string; default?: number }>;
-}
-
-/**
- * Build talib request from candles or price array
- */
-function buildTalibRequestFromCandles(
-  candles: CandleSource,
-  config: TalibIndicatorConfig,
-  options: Record<string, unknown>
-): Record<string, unknown> {
-  const request: Record<string, unknown> = {
-    name: config.name,
-    startIdx: 0,
-    endIdx: candles.length - 1
+function toPrices(candles: CandleSource) {
+  return {
+    high: candles.map(c => c.high),
+    low: candles.map(c => c.low),
+    close: candles.map(c => c.close),
+    volume: candles.map(c => c.volume)
   };
-
-  // Extract candle fields
-  if (config.inputs) {
-    for (const field of config.inputs) {
-      request[field] = candles.map(c => c[field]);
-    }
-  }
-
-  // Add optional parameters
-  if (config.optInputs) {
-    for (const [optKey, cfg] of Object.entries(config.optInputs)) {
-      const value = options[optKey];
-      request[cfg.talibKey] = value !== undefined ? value : cfg.default;
-    }
-  }
-
-  return request;
 }
 
 /**
- * Build talib request from price array
+ * Bollinger Bands with the band width relative to the middle band
  */
-function buildTalibRequestFromPrices(
-  prices: PriceSource,
-  config: TalibIndicatorConfig,
-  options: Record<string, unknown>
-): Record<string, unknown> {
-  const request: Record<string, unknown> = {
-    name: config.name,
-    startIdx: 0,
-    endIdx: prices.length - 1,
-    inReal: prices.slice()
+function bollingerBands(source: PriceSource, indicator: Indicator): IndicatorResult {
+  const { options = {} } = indicator;
+  const stddev = Number(options.stddev || 2);
+  const { outUpperBand, outMiddleBand, outLowerBand } = getTalib().bbands(source, {
+    timePeriod: toPeriod(options.length || 20),
+    nbDevUp: stddev,
+    nbDevDn: stddev
+  });
+
+  return {
+    [indicator.key]: Array.from(outMiddleBand, (middle, i) => ({
+      upper: outUpperBand[i],
+      middle,
+      lower: outLowerBand[i],
+      width: (outUpperBand[i] - outLowerBand[i]) / middle
+    }))
   };
-
-  // Add optional parameters
-  if (config.optInputs) {
-    for (const [optKey, cfg] of Object.entries(config.optInputs)) {
-      const value = options[optKey];
-      request[cfg.talibKey] = value !== undefined ? value : cfg.default;
-    }
-  }
-
-  return request;
-}
-
-/**
- * Execute a simple talib indicator that returns a single array of values
- */
-function executeSimpleTalib(
-  prices: PriceSource,
-  indicator: Indicator,
-  config: TalibIndicatorConfig
-): IndicatorResult {
-  const { options = {} } = indicator;
-  const result = talibExecute(buildTalibRequestFromPrices(prices, config, options));
-  const outputKey = Object.keys(result.result)[0];
-  return { [indicator.key]: Array.from(result.result[outputKey]) };
-}
-
-/**
- * Execute a candle-based talib indicator that returns a single array of values
- */
-function executeCandleTalib(
-  candles: CandleSource,
-  indicator: Indicator,
-  config: TalibIndicatorConfig
-): IndicatorResult {
-  const { options = {} } = indicator;
-  const result = talibExecute(buildTalibRequestFromCandles(candles, config, options));
-  const outputKey = Object.keys(result.result)[0];
-  return { [indicator.key]: Array.from(result.result[outputKey]) };
 }
 
 /**
@@ -363,44 +284,13 @@ export const sourceCandle = [
 export const indicators = {
   // Bollinger Bands - requires price array
   bb: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    const { options = {} } = indicator;
-    const stddev = (options.stddev as number) || 2;
-    const length = (options.length as number) || 20;
-
-    const result = talibExecute({
-      name: 'BBANDS',
-      startIdx: 0,
-      endIdx: source.length - 1,
-      inReal: source.slice(),
-      optInTimePeriod: length,
-      optInNbDevUp: stddev,
-      optInNbDevDn: stddev,
-      optInMAType: 0
-    });
-
-    const finalResult: Array<{ upper: number; middle: number; lower: number; width: number }> = [];
-    for (let i = 0; i < result.nbElement; i++) {
-      finalResult.push({
-        upper: result.result.outRealUpperBand[i],
-        middle: result.result.outRealMiddleBand[i],
-        lower: result.result.outRealLowerBand[i],
-        width: (result.result.outRealUpperBand[i] - result.result.outRealLowerBand[i]) / result.result.outRealMiddleBand[i]
-      });
-    }
-    return { [indicator.key]: finalResult };
+    return bollingerBands(source, indicator);
   },
 
   // On Balance Volume - requires candles
   obv: async (source: CandleSource, indicator: Indicator): Promise<IndicatorResult> => {
-    const result = talibExecute({
-      name: 'OBV',
-      startIdx: 0,
-      endIdx: source.length - 1,
-      inReal: source.map(c => c.close),
-      volume: source.map(c => c.volume)
-    });
-
-    return { [indicator.key]: Array.from(result.result.outReal) };
+    const { close, volume } = toPrices(source);
+    return { [indicator.key]: Array.from(getTalib().obv(close, { volume }).values) };
   },
 
   // Awesome Oscillator - requires candles
@@ -420,92 +310,57 @@ export const indicators = {
 
   // Weighted Moving Average - requires price array
   wma: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeSimpleTalib(source, indicator, {
-      name: 'WMA',
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 9 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().wma(source, { timePeriod: toPeriod(indicator.options?.length ?? 9) }).values) };
   },
 
   // Double EMA - requires price array
   dema: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeSimpleTalib(source, indicator, {
-      name: 'DEMA',
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 9 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().dema(source, { timePeriod: toPeriod(indicator.options?.length ?? 9) }).values) };
   },
 
   // Triple EMA - requires price array
   tema: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeSimpleTalib(source, indicator, {
-      name: 'TEMA',
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 9 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().tema(source, { timePeriod: toPeriod(indicator.options?.length ?? 9) }).values) };
   },
 
   // Triangular MA - requires price array
   trima: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeSimpleTalib(source, indicator, {
-      name: 'TRIMA',
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 9 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().trima(source, { timePeriod: toPeriod(indicator.options?.length ?? 9) }).values) };
   },
 
   // Kaufman Adaptive MA - requires price array
   kama: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeSimpleTalib(source, indicator, {
-      name: 'KAMA',
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 9 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().kama(source, { timePeriod: toPeriod(indicator.options?.length ?? 9) }).values) };
   },
 
   // Rate of Change - requires price array
   roc: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeSimpleTalib(source, indicator, {
-      name: 'ROC',
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 14 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().roc(source, { timePeriod: toPeriod(indicator.options?.length ?? 14) }).values) };
   },
 
   // Average True Range - requires candles
   atr: async (source: CandleSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeCandleTalib(source, indicator, {
-      name: 'ATR',
-      inputs: ['high', 'low', 'close'],
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 14 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().atr(toPrices(source), { timePeriod: toPeriod(indicator.options?.length ?? 14) }).values) };
   },
 
   // Money Flow Index - requires candles
   mfi: async (source: CandleSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeCandleTalib(source, indicator, {
-      name: 'MFI',
-      inputs: ['high', 'low', 'close', 'volume'],
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 14 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().mfi(toPrices(source), { timePeriod: toPeriod(indicator.options?.length ?? 14) }).values) };
   },
 
   // Simple Moving Average - requires price array
   sma: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeSimpleTalib(source, indicator, {
-      name: 'SMA',
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 14 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().sma(source, { timePeriod: toPeriod(indicator.options?.length ?? 14) }).values) };
   },
 
   // Exponential Moving Average - requires price array
   ema: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeSimpleTalib(source, indicator, {
-      name: 'EMA',
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 14 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().ema(source, { timePeriod: toPeriod(indicator.options?.length ?? 14) }).values) };
   },
 
   // Relative Strength Index - requires price array
   rsi: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeSimpleTalib(source, indicator, {
-      name: 'RSI',
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 14 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().rsi(source, { timePeriod: toPeriod(indicator.options?.length ?? 14) }).values) };
   },
 
   // Hull Moving Average - can take candles or price array
@@ -534,11 +389,7 @@ export const indicators = {
 
   // Commodity Channel Index - requires candles
   cci: async (source: CandleSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeCandleTalib(source, indicator, {
-      name: 'CCI',
-      inputs: ['high', 'low', 'close'],
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 20 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().cci(toPrices(source), { timePeriod: toPeriod(indicator.options?.length ?? 20) }).values) };
   },
 
   // Volume Weighted MA - requires candles
@@ -562,128 +413,66 @@ export const indicators = {
   // Stochastic Oscillator - requires candles
   stoch: async (source: CandleSource, indicator: Indicator): Promise<IndicatorResult> => {
     const { options = {} } = indicator;
-    const k = (options.k as number) || 3;
-    const d = (options.d as number) || 3;
-    const length = (options.length as number) || 14;
-
-    const result = talibExecute({
-      name: 'STOCH',
-      startIdx: 0,
-      endIdx: source.length - 1,
-      high: source.map(c => c.high),
-      low: source.map(c => c.low),
-      close: source.map(c => c.close),
-      optInFastK_Period: length,
-      optInSlowK_Period: k,
-      optInSlowK_MAType: 0,
-      optInSlowD_Period: d,
-      optInSlowD_MAType: 0
+    const { outSlowK, outSlowD } = getTalib().stoch(toPrices(source), {
+      fastKPeriod: toPeriod(options.length || 14),
+      slowKPeriod: toPeriod(options.k || 3),
+      slowDPeriod: toPeriod(options.d || 3)
     });
 
-    const finalResult: Array<{ stoch_k: number; stoch_d: number }> = [];
-    for (let i = 0; i < result.nbElement; i++) {
-      finalResult.push({
-        stoch_k: result.result.outSlowK[i],
-        stoch_d: result.result.outSlowD[i]
-      });
-    }
-    return { [indicator.key]: finalResult };
+    return { [indicator.key]: Array.from(outSlowK, (stoch_k, i) => ({ stoch_k, stoch_d: outSlowD[i] })) };
   },
 
   // MACD - requires price array
   macd: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
     const { options = {} } = indicator;
-    const result = talibExecute({
-      name: 'MACD',
-      startIdx: 0,
-      endIdx: source.length - 1,
-      inReal: source.slice(),
-      optInFastPeriod: (options.fast_length as number) || 12,
-      optInSlowPeriod: (options.slow_length as number) || 26,
-      optInSignalPeriod: (options.signal_length as number) || 9
+    const { outMacd, outMacdSignal, outMacdHist } = getTalib().macd(source, {
+      fastPeriod: toPeriod(options.fast_length || 12),
+      slowPeriod: toPeriod(options.slow_length || 26),
+      signalPeriod: toPeriod(options.signal_length || 9)
     });
 
-    const finalResult: Array<{ macd: number; signal: number; histogram: number }> = [];
-    for (let i = 0; i < result.nbElement; i++) {
-      finalResult.push({
-        macd: result.result.outMACD[i],
-        signal: result.result.outMACDSignal[i],
-        histogram: result.result.outMACDHist[i]
-      });
-    }
-    return { [indicator.key]: finalResult };
+    return { [indicator.key]: Array.from(outMacd, (macd, i) => ({ macd, signal: outMacdSignal[i], histogram: outMacdHist[i] })) };
   },
 
   // Average Directional Index - requires candles
   adx: async (source: CandleSource, indicator: Indicator): Promise<IndicatorResult> => {
-    return executeCandleTalib(source, indicator, {
-      name: 'ADX',
-      inputs: ['high', 'low', 'close'],
-      optInputs: { length: { talibKey: 'optInTimePeriod', default: 14 } }
-    });
+    return { [indicator.key]: Array.from(getTalib().adx(toPrices(source), { timePeriod: toPeriod(indicator.options?.length ?? 14) }).values) };
   },
 
   // Extended MACD with different MA types - requires price array
   macd_ext: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    const getMaTypeFromString = (maType: string): number => {
-      const types = ['SMA', 'EMA', 'WMA', 'DEMA', 'TEMA', 'TRIMA', 'KAMA', 'MAMA', 'T3'];
-      return types.includes(maType) ? types.indexOf(maType) : 1;
+    const { MAType } = getTalib();
+    const maTypes = {
+      SMA: MAType.SMA,
+      EMA: MAType.EMA,
+      WMA: MAType.WMA,
+      DEMA: MAType.DEMA,
+      TEMA: MAType.TEMA,
+      TRIMA: MAType.TRIMA,
+      KAMA: MAType.KAMA,
+      MAMA: MAType.MAMA,
+      T3: MAType.T3
     };
+    const getMaTypeFromString = (maType: string) => maTypes[maType as keyof typeof maTypes] ?? MAType.EMA;
 
     const { options = {} } = indicator;
     const defaultMaType = (options.default_ma_type as string) || 'EMA';
 
-    const result = talibExecute({
-      name: 'MACDEXT',
-      startIdx: 0,
-      endIdx: source.length - 1,
-      inReal: source.slice(),
-      optInFastPeriod: (options.fast_period as number) || 12,
-      optInSlowPeriod: (options.slow_period as number) || 26,
-      optInSignalPeriod: (options.signal_period as number) || 9,
-      optInFastMAType: getMaTypeFromString((options.fast_ma_type as string) || defaultMaType),
-      optInSlowMAType: getMaTypeFromString((options.slow_ma_type as string) || defaultMaType),
-      optInSignalMAType: getMaTypeFromString((options.signal_ma_type as string) || defaultMaType)
+    const { outMacd, outMacdSignal, outMacdHist } = getTalib().macdext(source, {
+      fastPeriod: toPeriod(options.fast_period || 12),
+      slowPeriod: toPeriod(options.slow_period || 26),
+      signalPeriod: toPeriod(options.signal_period || 9),
+      fastMaType: getMaTypeFromString(options.fast_ma_type || defaultMaType),
+      slowMaType: getMaTypeFromString(options.slow_ma_type || defaultMaType),
+      signalMaType: getMaTypeFromString(options.signal_ma_type || defaultMaType)
     });
 
-    const resultHistory: Array<{ macd: number; histogram: number; signal: number }> = [];
-    for (let i = 0; i < result.nbElement; i++) {
-      resultHistory.push({
-        macd: result.result.outMACD[i],
-        histogram: result.result.outMACDHist[i],
-        signal: result.result.outMACDSignal[i]
-      });
-    }
-    return { [indicator.key]: resultHistory };
+    return { [indicator.key]: Array.from(outMacd, (macd, i) => ({ macd, histogram: outMacdHist[i], signal: outMacdSignal[i] })) };
   },
 
   // Bollinger Bands using talib - requires price array
   bb_talib: async (source: PriceSource, indicator: Indicator): Promise<IndicatorResult> => {
-    const { options = {} } = indicator;
-    const length = (options.length as number) || 20;
-    const stddev = (options.stddev as number) || 2;
-
-    const result = talibExecute({
-      name: 'BBANDS',
-      startIdx: 0,
-      endIdx: source.length - 1,
-      inReal: source.slice(),
-      optInTimePeriod: length,
-      optInNbDevUp: stddev,
-      optInNbDevDn: stddev,
-      optInMAType: 0
-    });
-
-    const resultHistory: Array<{ upper: number; middle: number; lower: number; width: number }> = [];
-    for (let i = 0; i < result.nbElement; i++) {
-      resultHistory.push({
-        upper: result.result.outRealUpperBand[i],
-        middle: result.result.outRealMiddleBand[i],
-        lower: result.result.outRealLowerBand[i],
-        width: (result.result.outRealUpperBand[i] - result.result.outRealLowerBand[i]) / result.result.outRealMiddleBand[i]
-      });
-    }
-    return { [indicator.key]: resultHistory };
+    return bollingerBands(source, indicator);
   },
 
   // Stochastic RSI - requires price array

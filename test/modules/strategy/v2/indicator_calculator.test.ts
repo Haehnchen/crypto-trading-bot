@@ -8,10 +8,10 @@ import * as path from 'path';
  */
 
 // Import the module under test
-const getTalib = () => require('talib');
 const getTechnicalIndicators = () => require('technicalindicators');
 
 // Import v2 indicator calculator
+import * as talib from 'ta-lib';
 import { calculateIndicators } from '../../../../src/modules/strategy/v2/indicator_calculator';
 
 /**
@@ -27,26 +27,16 @@ function createCandleFixtures(): any[] {
  * Calculate BB (padded version - what we expect)
  */
 function calculateBollingerBandsPadded(prices: number[], period: number, stddev: number): any[] {
-  const talib = getTalib();
-  const result = talib.execute({
-    name: 'BBANDS',
-    startIdx: 0,
-    endIdx: prices.length - 1,
-    inReal: prices,
-    optInTimePeriod: period,
-    optInNbDevUp: stddev,
-    optInNbDevDn: stddev,
-    optInMAType: 0
-  });
+  const { begIdx, outUpperBand, outMiddleBand, outLowerBand } = talib.bbands(prices, { timePeriod: period, nbDevUp: stddev, nbDevDn: stddev });
 
   // Pad with nulls at the beginning to maintain candle alignment
   const results: any[] = new Array(prices.length).fill(null);
-  for (let i = 0; i < result.nbElement; i++) {
-    results[result.begIndex + i] = {
-      upper: result.result.outRealUpperBand[i],
-      middle: result.result.outRealMiddleBand[i],
-      lower: result.result.outRealLowerBand[i],
-      width: (result.result.outRealUpperBand[i] - result.result.outRealLowerBand[i]) / result.result.outRealMiddleBand[i]
+  for (let i = 0; i < outMiddleBand.length; i++) {
+    results[begIdx + i] = {
+      upper: outUpperBand[i],
+      middle: outMiddleBand[i],
+      lower: outLowerBand[i],
+      width: (outUpperBand[i] - outLowerBand[i]) / outMiddleBand[i]
     };
   }
   return results;
@@ -56,18 +46,11 @@ function calculateBollingerBandsPadded(prices: number[], period: number, stddev:
  * Calculate SMA (padded version)
  */
 function calculateSmaPadded(prices: number[], period: number): (number | null)[] {
-  const talib = getTalib();
-  const result = talib.execute({
-    name: 'SMA',
-    startIdx: 0,
-    endIdx: prices.length - 1,
-    inReal: prices,
-    optInTimePeriod: period
-  });
+  const { begIdx, values } = talib.sma(prices, { timePeriod: period });
 
   const output: (number | null)[] = new Array(prices.length).fill(null);
-  for (let i = 0; i < result.nbElement; i++) {
-    output[result.begIndex + i] = result.result.outReal[i];
+  for (let i = 0; i < values.length; i++) {
+    output[begIdx + i] = values[i];
   }
   return output;
 }
@@ -164,7 +147,7 @@ describe('#indicator_calculator_v2 - alignment', () => {
         }
       }
 
-      // For BB with period 20, first valid value should be at index 19 (begIndex from talib)
+      // For BB with period 20, first valid value should be at index 19 (begIdx from ta-lib)
       assert.equal(firstValidIndex, period - 1, `First valid BB should be at index ${period - 1}`);
     });
 
